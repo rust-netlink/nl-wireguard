@@ -24,7 +24,7 @@ impl WireguardHandle {
     }
 
     pub async fn get_by_name(
-        &mut self,
+        &self,
         iface_name: &str,
     ) -> Result<WireguardParsed, WireguardError> {
         let msg = WireguardParsed {
@@ -55,7 +55,7 @@ impl WireguardHandle {
     }
 
     pub async fn set(
-        &mut self,
+        &self,
         parsed: WireguardParsed,
     ) -> Result<(), WireguardError> {
         // The kernel limits the length of one netlink attribute to 64 KiB,
@@ -106,7 +106,7 @@ impl WireguardHandle {
     /// interface keep their configuration and removing a peer which the
     /// interface does not hold is not an error.
     pub async fn remove_peer(
-        &mut self,
+        &self,
         iface_name: &str,
         public_key: &str,
     ) -> Result<(), WireguardError> {
@@ -121,7 +121,7 @@ impl WireguardHandle {
     /// Sending arbitrary [WireguardMessage] message and manually handle
     /// [WireguardMessage] reply from kernel.
     pub async fn request(
-        &mut self,
+        &self,
         nl_header_flags: u16,
         message: WireguardMessage,
     ) -> Result<

@@ -9,7 +9,7 @@
 //! async fn print_wireguard_config(
 //!     iface_name: &str,
 //! ) -> Result<(), Box<dyn std::error::Error>> {
-//!     let (conn, mut handle, _) = nl_wireguard::new_connection()?;
+//!     let (conn, handle, _) = nl_wireguard::new_connection()?;
 //!     tokio::spawn(conn);
 //!
 //!     println!("{:?}", handle.get_by_name(iface_name).await?);
@@ -65,7 +65,7 @@
 //!     config.peers = Some(vec![peer_config]);
 //!     config.flags = Some(vec![WireguardParsedDeviceFlags::ReplacePeers]);
 //!
-//!     let (conn, mut handle, _) = nl_wireguard::new_connection()?;
+//!     let (conn, handle, _) = nl_wireguard::new_connection()?;
 //!     tokio::spawn(conn);
 //!     handle.set(config).await?;
 //!     Ok(())
@@ -80,7 +80,7 @@
 //!     iface_name: &str,
 //!     public_key: &str,
 //! ) -> Result<(), Box<dyn std::error::Error>> {
-//!     let (conn, mut handle, _) = nl_wireguard::new_connection()?;
+//!     let (conn, handle, _) = nl_wireguard::new_connection()?;
 //!     tokio::spawn(conn);
 //!     handle.remove_peer(iface_name, public_key).await?;
 //!     Ok(())

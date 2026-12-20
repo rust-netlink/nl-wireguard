@@ -52,7 +52,7 @@ async fn main() {
     config.peers = Some(vec![peer_config]);
     config.flags = Some(vec![WireguardParsedDeviceFlags::ReplacePeers]);
 
-    let (connection, mut handle, _) = nl_wireguard::new_connection().unwrap();
+    let (connection, handle, _) = nl_wireguard::new_connection().unwrap();
     tokio::spawn(connection);
     handle.set(config).await.unwrap();
 

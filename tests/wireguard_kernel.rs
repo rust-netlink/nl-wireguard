@@ -54,7 +54,7 @@ const DEVICE_PRIVATE_KEY: &str = "6LTHiAM4vgKEgi5vm30f/EBIEWFDmySkTc9EWCcIqEs=";
 const PRESHARED_KEY: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
 /// An interface which the test does not create.
-const MISSING_IFACE_NAME: &str = "nlwgtest-missing";
+const MISSING_IFACE_NAME: &str = "nlwg-missing";
 
 /// Test wireguard interface which is removed on drop.
 struct TestIface(&'static str);
@@ -165,7 +165,7 @@ fn large_config() -> WireguardParsed {
 #[ignore = "needs root and the wireguard kernel module"]
 async fn set_configuration_larger_than_a_single_message() {
     let _iface = TestIface::create(LARGE_IFACE_NAME);
-    let mut handle = connect().await;
+    let handle = connect().await;
 
     // Applying this configuration used to panic inside the netlink encoder
     // because one netlink attribute can not exceed 64 KiB.
@@ -188,7 +188,7 @@ async fn set_configuration_larger_than_a_single_message() {
 #[ignore = "needs root and the wireguard kernel module"]
 async fn get_by_name_result_can_be_applied_again() {
     let _iface = TestIface::create(IFACE_NAME);
-    let mut handle = connect().await;
+    let handle = connect().await;
 
     let mut peer = WireguardPeerParsed::default();
     peer.public_key = Some(PEER_PUBLIC_KEY.to_string());
@@ -221,7 +221,7 @@ async fn get_by_name_result_can_be_applied_again() {
 #[tokio::test]
 #[ignore = "needs root and the wireguard kernel module"]
 async fn keys_are_not_reported_in_errors() {
-    let mut handle = connect().await;
+    let handle = connect().await;
 
     // The low level API applies a message directly to a missing interface,
     // so the error carries the rejected request with its secret keys.
@@ -270,7 +270,7 @@ async fn keys_are_not_reported_in_errors() {
 #[ignore = "needs root and the wireguard kernel module"]
 async fn remove_peer_removes_only_the_selected_peer() {
     let _iface = TestIface::create(REMOVE_IFACE_NAME);
-    let mut handle = connect().await;
+    let handle = connect().await;
 
     let mut config = WireguardParsed::default();
     config.iface_name = Some(REMOVE_IFACE_NAME.to_string());

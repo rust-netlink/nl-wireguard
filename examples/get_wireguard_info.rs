@@ -15,7 +15,7 @@ async fn main() {
         return;
     }
 
-    let (connection, mut handle, _) = nl_wireguard::new_connection().unwrap();
+    let (connection, handle, _) = nl_wireguard::new_connection().unwrap();
     tokio::spawn(connection);
 
     println!("{:?}", handle.get_by_name(argv[1].as_str()).await.unwrap());
