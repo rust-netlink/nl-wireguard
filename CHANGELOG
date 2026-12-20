@@ -1,4 +1,29 @@
 # Changelog
+## [1.0.0-rc1] - 2026-12-20
+### Breaking changes
+ - API break: adopt `netlink-packet-core` 1.0.0,
+   `netlink-packet-wireguard` 1.0.0-rc1, `genetlink` 1.0.0-rc4,
+   `netlink-packet-generic` 1.0.0-rc3, `netlink-proto` 1.0.0-rc4, and
+   `netlink-sys` 1.0.0-rc3. Check their release notes for upstream 1.0
+   API changes. (deea2dd, fca16d4)
+ - API break: return `NetlinkUnsolicitedStream` from connection
+   constructors and `GenetlinkError` instead of `io::Error`. (fca16d4)
+ - API break: rename the `smol_socket` feature to `async_io_socket`.
+   (fca16d4)
+ - API break: make `WireguardHandle::get_by_name()`,
+   `WireguardHandle::set()`, `WireguardHandle::remove_peer()`, and
+   `WireguardHandle::request()` take `&self`. (2803b20)
+
+### New features
+ - Make `new_connection()` available with the `async_io_socket` feature
+   instead of only `tokio_socket`. (fca16d4)
+
+### Bug fixes
+ - Adapt netlink acknowledgement, dump completion, and error handling to
+   the 1.0 `netlink-packet-core` message shapes. (fca16d4)
+ - Fix the ignored missing-interface kernel test to reach netlink error
+   handling instead of failing interface-name validation. (2803b20)
+
 ## [0.3.1] - 2026-11-04
 ### Breaking changes
  - N/A
