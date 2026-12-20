@@ -82,13 +82,13 @@ impl WireguardError {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroI32;
-
     use netlink_packet_core::{
         Emitable, ErrorMessage, NetlinkHeader, NetlinkPayload,
     };
     use netlink_packet_wireguard::{
-        WireguardAttribute, WireguardCmd, WireguardPeer, WireguardPeerAttribute,
+        WireguardAttribute, WireguardCmd, WireguardIfName, WireguardPeer,
+        WireguardPeerAttribute, WireguardPresharedKey, WireguardPrivateKey,
+        WireguardPublicKey,
     };
 
     use super::*;
@@ -98,17 +98,28 @@ mod tests {
     const PUBLIC_KEY: [u8; 32] = [0x11; 32];
 
     fn request_message() -> WireguardMessage {
-        WireguardMessage {
-            cmd: WireguardCmd::SetDevice,
-            attributes: vec![
-                WireguardAttribute::IfName("wg0".to_string()),
-                WireguardAttribute::PrivateKey(PRIVATE_KEY),
-                WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                    WireguardPeerAttribute::PublicKey(PUBLIC_KEY),
-                    WireguardPeerAttribute::PresharedKey(PRESHARED_KEY),
-                ])]),
+        WireguardMessage::new(
+            WireguardCmd::SetDevice,
+            vec![
+                WireguardAttribute::IfName(
+                    WireguardIfName::new("wg0").unwrap(),
+                ),
+                WireguardAttribute::PrivateKey(WireguardPrivateKey::new(
+                    PRIVATE_KEY,
+                )),
+                WireguardAttribute::Peers(vec![WireguardPeer::new(
+                    0,
+                    vec![
+                        WireguardPeerAttribute::PublicKey(
+                            WireguardPublicKey::new(PUBLIC_KEY),
+                        ),
+                        WireguardPeerAttribute::PresharedKey(
+                            WireguardPresharedKey::new(PRESHARED_KEY),
+                        ),
+                    ],
+                )]),
             ],
-        }
+        )
     }
 
     /// Assert that all keys of `attributes` are zeroed and report whether
@@ -120,16 +131,16 @@ mod tests {
             match attribute {
                 WireguardAttribute::PrivateKey(key) => {
                     has_private_key = true;
-                    assert_eq!(*key, [0u8; 32]);
+                    assert_eq!(key.as_bytes(), &[0u8; 32]);
                 }
                 WireguardAttribute::Peers(peers) => {
                     for peer in peers {
-                        for attribute in &peer.0 {
+                        for attribute in &peer.attributes {
                             if let WireguardPeerAttribute::PresharedKey(key) =
                                 attribute
                             {
                                 has_preshared_key = true;
-                                assert_eq!(*key, [0u8; 32]);
+                                assert_eq!(key.as_bytes(), &[0u8; 32]);
                             }
                         }
                     }
@@ -167,9 +178,7 @@ mod tests {
         raw[17] = 1;
         message.emit(&mut raw).unwrap();
 
-        let mut error_message = ErrorMessage::default();
-        error_message.code = NonZeroI32::new(-22);
-        error_message.header = raw;
+        let error_message = ErrorMessage::new(-22, raw, Vec::new());
 
         let err = WireguardError::new(
             ErrorKind::NetlinkError,
@@ -186,7 +195,7 @@ mod tests {
         };
         // The raw copy of the request is dropped instead of being redacted
         // in place, a key can not be missed that way.
-        assert!(error_message.header.is_empty());
+        assert!(error_message.original_request.is_empty());
         assert!(!format!("{err:?}").contains(&hex(&PRIVATE_KEY)));
         assert!(!format!("{err:?}").contains(&hex(&PRESHARED_KEY)));
     }

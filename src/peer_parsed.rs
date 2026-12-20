@@ -10,7 +10,8 @@ use base64::{prelude::BASE64_STANDARD, Engine};
 use netlink_packet_wireguard::{
     WireguardAddressFamily, WireguardAllowedIp, WireguardAllowedIpAttr,
     WireguardAllowedIpFlags, WireguardPeer, WireguardPeerAttribute,
-    WireguardPeerFlags, WireguardTimeSpec,
+    WireguardPeerFlags, WireguardPresharedKey, WireguardProtocolVersion,
+    WireguardPublicKey, WireguardTimeSpec,
 };
 
 use super::parsed::decode_key;
@@ -140,16 +141,17 @@ impl std::fmt::Debug for WireguardPeerParsed {
 impl From<WireguardPeer> for WireguardPeerParsed {
     fn from(attrs: WireguardPeer) -> Self {
         let mut ret = Self::default();
-        for attr in attrs.0 {
+        for attr in attrs.attributes {
             match attr {
                 WireguardPeerAttribute::PublicKey(v) => {
-                    ret.public_key = Some(BASE64_STANDARD.encode(v));
+                    ret.public_key = Some(BASE64_STANDARD.encode(v.as_bytes()));
                 }
                 WireguardPeerAttribute::PresharedKey(v) => {
-                    if v.as_slice().iter().all(|i| *i == 0) {
+                    if v.as_bytes().iter().all(|i| *i == 0) {
                         ret.preshared_key = None;
                     } else {
-                        ret.preshared_key = Some(BASE64_STANDARD.encode(v));
+                        ret.preshared_key =
+                            Some(BASE64_STANDARD.encode(v.as_bytes()));
                     }
                 }
                 WireguardPeerAttribute::Endpoint(v) => ret.endpoint = Some(v),
@@ -176,7 +178,7 @@ impl From<WireguardPeer> for WireguardPeerParsed {
                 WireguardPeerAttribute::RxBytes(v) => ret.rx_bytes = Some(v),
                 WireguardPeerAttribute::TxBytes(v) => ret.tx_bytes = Some(v),
                 WireguardPeerAttribute::ProtocolVersion(v) => {
-                    ret.protocol_version = Some(v)
+                    ret.protocol_version = Some(u32::from(v))
                 }
                 WireguardPeerAttribute::AllowedIps(wg_ips) => {
                     let mut ips = Vec::new();
@@ -285,17 +287,18 @@ impl WireguardPeerParsed {
         }
 
         if let Some(v) = self.public_key.as_deref() {
-            attrs.push(WireguardPeerAttribute::PublicKey(decode_key(
-                "peer.public_key",
-                v,
-            )?));
+            attrs.push(WireguardPeerAttribute::PublicKey(
+                WireguardPublicKey::new(decode_key("peer.public_key", v)?),
+            ));
         }
 
         if let Some(v) = self.preshared_key.as_deref() {
-            attrs.push(WireguardPeerAttribute::PresharedKey(decode_key(
-                "peer.preshared_key",
-                v,
-            )?));
+            attrs.push(WireguardPeerAttribute::PresharedKey(
+                WireguardPresharedKey::new(decode_key(
+                    "peer.preshared_key",
+                    v,
+                )?),
+            ));
         }
 
         if let Some(v) = self.persistent_keepalive {
@@ -326,16 +329,19 @@ impl WireguardPeerParsed {
             attrs.push(WireguardPeerAttribute::AllowedIps(
                 ips.iter()
                     .map(|ip| {
-                        WireguardAllowedIp(Vec::<WireguardAllowedIpAttr>::from(
-                            ip,
-                        ))
+                        WireguardAllowedIp::new(
+                            0,
+                            Vec::<WireguardAllowedIpAttr>::from(ip),
+                        )
                     })
                     .collect(),
             ));
         }
 
         if let Some(v) = self.protocol_version {
-            attrs.push(WireguardPeerAttribute::ProtocolVersion(v));
+            attrs.push(WireguardPeerAttribute::ProtocolVersion(
+                WireguardProtocolVersion::from(v),
+            ));
         }
 
         if let Some(flags) = self.flags.as_ref() {
@@ -344,7 +350,7 @@ impl WireguardPeerParsed {
             attrs.push(WireguardPeerAttribute::Flags(flag_bits));
         }
 
-        Ok(WireguardPeer(attrs))
+        Ok(WireguardPeer::new(0, attrs))
     }
 }
 
@@ -414,7 +420,7 @@ impl TryFrom<&WireguardAllowedIp> for WireguardIpAddress {
         let mut prefix_length: Option<u8> = None;
         let mut flags: Option<Vec<WireguardParsedAllowedIpFlags>> = None;
 
-        for attr in &attrs.0 {
+        for attr in &attrs.attributes {
             match attr {
                 WireguardAllowedIpAttr::IpAddr(v) => ip_addr = Some(*v),
                 WireguardAllowedIpAttr::Cidr(v) => prefix_length = Some(*v),
@@ -499,13 +505,18 @@ mod tests {
         seconds: i64,
         nano_seconds: i64,
     ) -> WireguardPeer {
-        WireguardPeer(vec![
-            WireguardPeerAttribute::PublicKey([1u8; 32]),
-            WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
-                seconds,
-                nano_seconds,
-            }),
-        ])
+        WireguardPeer::new(
+            0,
+            vec![
+                WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+                    [1u8; 32],
+                )),
+                WireguardPeerAttribute::LastHandshake(WireguardTimeSpec {
+                    seconds,
+                    nano_seconds,
+                }),
+            ],
+        )
     }
 
     #[test]
@@ -570,15 +581,15 @@ mod tests {
             .build()
             .unwrap();
 
-        assert_eq!(peer.0.len(), 2);
-        match &peer.0[0] {
+        assert_eq!(peer.attributes.len(), 2);
+        match &peer.attributes[0] {
             WireguardPeerAttribute::PublicKey(key) => assert_eq!(
-                key.as_slice(),
+                key.as_bytes().as_slice(),
                 BASE64_STANDARD.decode(PEER_PUBLIC_KEY).unwrap()
             ),
             attr => panic!("unexpected attribute {attr:?}"),
         }
-        match &peer.0[1] {
+        match &peer.attributes[1] {
             WireguardPeerAttribute::Flags(flags) => {
                 assert_eq!(*flags, WireguardPeerFlags::RemoveMe);
             }

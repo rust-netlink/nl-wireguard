@@ -21,8 +21,9 @@ use base64::prelude::{Engine, BASE64_STANDARD};
 use futures_util::StreamExt;
 use netlink_packet_core::{NLM_F_ACK, NLM_F_REQUEST};
 use netlink_packet_wireguard::{
-    WireguardAttribute, WireguardCmd, WireguardMessage, WireguardPeer,
-    WireguardPeerAttribute,
+    WireguardAttribute, WireguardCmd, WireguardIfName, WireguardMessage,
+    WireguardPeer, WireguardPeerAttribute, WireguardPresharedKey,
+    WireguardPrivateKey, WireguardPublicKey,
 };
 use nl_wireguard::{
     WireguardHandle, WireguardIpAddress, WireguardParsed, WireguardPeerParsed,
@@ -52,8 +53,8 @@ const DEVICE_PRIVATE_KEY: &str = "6LTHiAM4vgKEgi5vm30f/EBIEWFDmySkTc9EWCcIqEs=";
 /// Base64 encoded preshared key of the throwaway peer.
 const PRESHARED_KEY: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
-/// Interface name longer than `IFNAMSIZ`.
-const TOO_LONG_IFACE_NAME: &str = "nlwgtest-16-chars";
+/// An interface which the test does not create.
+const MISSING_IFACE_NAME: &str = "nlwgtest-missing";
 
 /// Test wireguard interface which is removed on drop.
 struct TestIface(&'static str);
@@ -222,21 +223,30 @@ async fn get_by_name_result_can_be_applied_again() {
 async fn keys_are_not_reported_in_errors() {
     let mut handle = connect().await;
 
-    // A name longer than `IFNAMSIZ` is rejected by the kernel attribute
-    // policy before it parses the request, the error reply echoes the
-    // request with its keys back. The low level API is used because
-    // `WireguardHandle::set()` rejects such a name on the client side.
-    let message = WireguardMessage {
-        cmd: WireguardCmd::SetDevice,
-        attributes: vec![
-            WireguardAttribute::IfName(TOO_LONG_IFACE_NAME.to_string()),
-            WireguardAttribute::PrivateKey(key_array(DEVICE_PRIVATE_KEY)),
-            WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                WireguardPeerAttribute::PublicKey(key_array(PEER_PUBLIC_KEY)),
-                WireguardPeerAttribute::PresharedKey(key_array(PRESHARED_KEY)),
-            ])]),
+    // The low level API applies a message directly to a missing interface,
+    // so the error carries the rejected request with its secret keys.
+    let message = WireguardMessage::new(
+        WireguardCmd::SetDevice,
+        vec![
+            WireguardAttribute::IfName(
+                WireguardIfName::new(MISSING_IFACE_NAME).unwrap(),
+            ),
+            WireguardAttribute::PrivateKey(WireguardPrivateKey::new(
+                key_array(DEVICE_PRIVATE_KEY),
+            )),
+            WireguardAttribute::Peers(vec![WireguardPeer::new(
+                0,
+                vec![
+                    WireguardPeerAttribute::PublicKey(WireguardPublicKey::new(
+                        key_array(PEER_PUBLIC_KEY),
+                    )),
+                    WireguardPeerAttribute::PresharedKey(
+                        WireguardPresharedKey::new(key_array(PRESHARED_KEY)),
+                    ),
+                ],
+            )]),
         ],
-    };
+    );
 
     let mut stream = handle
         .request(NLM_F_REQUEST | NLM_F_ACK, message)
@@ -246,7 +256,7 @@ async fn keys_are_not_reported_in_errors() {
         .next()
         .await
         .expect("the kernel did not reply")
-        .expect_err("the kernel should reject the interface name");
+        .expect_err("the kernel should reject the missing interface");
     let report = format!("{err:?}");
 
     // The reported request proves the kernel rejected this message.

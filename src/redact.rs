@@ -13,6 +13,7 @@ use netlink_packet_core::{NetlinkMessage, NetlinkPayload};
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_wireguard::{
     WireguardAttribute, WireguardMessage, WireguardPeerAttribute,
+    WireguardPresharedKey, WireguardPrivateKey,
 };
 
 /// Replace all key material of `msg` with zeros.
@@ -25,7 +26,7 @@ pub(crate) fn redact_message(
         }
         // Raw bytes of a request can not be redacted reliably, drop them
         // instead of risking that a key ends up in a log.
-        NetlinkPayload::Error(err_msg) => err_msg.header.clear(),
+        NetlinkPayload::Error(err_msg) => err_msg.original_request.clear(),
         NetlinkPayload::Overrun(bytes) => bytes.clear(),
         _ => (),
     }
@@ -34,14 +35,18 @@ pub(crate) fn redact_message(
 fn redact_attributes(attributes: &mut [WireguardAttribute]) {
     for attribute in attributes {
         match attribute {
-            WireguardAttribute::PrivateKey(key) => key.fill(0),
+            WireguardAttribute::PrivateKey(key) => {
+                *key = WireguardPrivateKey::new([0; WireguardPrivateKey::LEN])
+            }
             WireguardAttribute::Peers(peers) => {
                 for peer in peers.iter_mut() {
-                    for attribute in peer.0.iter_mut() {
+                    for attribute in peer.attributes.iter_mut() {
                         if let WireguardPeerAttribute::PresharedKey(key) =
                             attribute
                         {
-                            key.fill(0);
+                            *key = WireguardPresharedKey::new(
+                                [0; WireguardPresharedKey::LEN],
+                            );
                         }
                     }
                 }
@@ -55,23 +60,35 @@ fn redact_attributes(attributes: &mut [WireguardAttribute]) {
 mod tests {
     use netlink_packet_core::{ErrorMessage, NetlinkHeader};
     use netlink_packet_wireguard::{
-        WireguardCmd, WireguardPeer, WireguardPeerAttribute,
+        WireguardCmd, WireguardIfName, WireguardPeer, WireguardPeerAttribute,
+        WireguardPublicKey,
     };
 
     use super::*;
 
     fn request() -> WireguardMessage {
-        WireguardMessage {
-            cmd: WireguardCmd::SetDevice,
-            attributes: vec![
-                WireguardAttribute::IfName("wg0".to_string()),
-                WireguardAttribute::PrivateKey([0x7b; 32]),
-                WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                    WireguardPeerAttribute::PublicKey([0x11; 32]),
-                    WireguardPeerAttribute::PresharedKey([0x5a; 32]),
-                ])]),
+        WireguardMessage::new(
+            WireguardCmd::SetDevice,
+            vec![
+                WireguardAttribute::IfName(
+                    WireguardIfName::new("wg0").unwrap(),
+                ),
+                WireguardAttribute::PrivateKey(WireguardPrivateKey::new(
+                    [0x7b; 32],
+                )),
+                WireguardAttribute::Peers(vec![WireguardPeer::new(
+                    0,
+                    vec![
+                        WireguardPeerAttribute::PublicKey(
+                            WireguardPublicKey::new([0x11; 32]),
+                        ),
+                        WireguardPeerAttribute::PresharedKey(
+                            WireguardPresharedKey::new([0x5a; 32]),
+                        ),
+                    ],
+                )]),
             ],
-        }
+        )
     }
 
     #[test]
@@ -87,15 +104,15 @@ mod tests {
         for attribute in &genl_msg.payload.attributes {
             match attribute {
                 WireguardAttribute::PrivateKey(key) => {
-                    assert_eq!(*key, [0u8; 32])
+                    assert_eq!(key.as_bytes(), &[0u8; 32])
                 }
                 WireguardAttribute::Peers(peers) => {
                     for peer in peers {
-                        for attribute in &peer.0 {
+                        for attribute in &peer.attributes {
                             if let WireguardPeerAttribute::PresharedKey(key) =
                                 attribute
                             {
-                                assert_eq!(*key, [0u8; 32]);
+                                assert_eq!(key.as_bytes(), &[0u8; 32]);
                             }
                         }
                     }
@@ -108,7 +125,7 @@ mod tests {
     #[test]
     fn echoed_request_is_dropped() {
         let mut error_message = ErrorMessage::default();
-        error_message.header = vec![0x7b; 64];
+        error_message.original_request = vec![0x7b; 64];
         let mut msg = NetlinkMessage::new(
             NetlinkHeader::default(),
             NetlinkPayload::Error(error_message),
@@ -119,6 +136,6 @@ mod tests {
         let NetlinkPayload::Error(error_message) = &msg.payload else {
             panic!("unexpected payload {:?}", msg.payload);
         };
-        assert!(error_message.header.is_empty());
+        assert!(error_message.original_request.is_empty());
     }
 }

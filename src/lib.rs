@@ -98,7 +98,7 @@ mod parsed;
 mod peer_parsed;
 mod redact;
 
-#[cfg(feature = "tokio_socket")]
+#[cfg(any(feature = "tokio_socket", feature = "async_io_socket"))]
 pub use self::connection::new_connection;
 pub use self::{
     connection::new_connection_with_socket,

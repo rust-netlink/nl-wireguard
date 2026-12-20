@@ -161,12 +161,13 @@ fn parse_nl_msg_stream(
                 let (header, payload) = reply_msg.into_parts();
                 match payload {
                     NetlinkPayload::InnerMessage(genl_msg) => {
-                        let (_genl_hdr, wg_msg) = genl_msg.into_parts();
+                        let (_genl_hdr, wg_msg, _family_id) =
+                            genl_msg.into_parts();
                         Some(Ok(wg_msg))
                     }
                     // An acknowledgement holds no error code and completes
                     // the request.
-                    NetlinkPayload::Error(err) if err.code.is_none() => None,
+                    NetlinkPayload::Error(err) if err.is_ack() => None,
                     // The payload of an error is a copy of the request,
                     // attach the request itself instead: it holds the same
                     // information and its keys are redacted reliably.
@@ -180,14 +181,17 @@ fn parse_nl_msg_stream(
                     // A dump reports its error code in the message which
                     // ends the dump.
                     NetlinkPayload::Done(done) => {
-                        if done.code == 0 {
+                        let code = done.code.unwrap_or(0);
+                        if code == 0 {
                             None
                         } else {
                             Some(Err(WireguardError::new(
                                 ErrorKind::NetlinkError,
                                 format!(
                                     "Netlink dump failed: {}",
-                                    io::Error::from_raw_os_error(-done.code)
+                                    io::Error::from_raw_os_error(
+                                        code.saturating_abs()
+                                    )
                                 ),
                                 Some((*nl_msg).clone()),
                             )))
@@ -229,13 +233,7 @@ fn parse_nl_msg_stream(
 /// [WireguardError] instead of being rendered into the message, so that key
 /// material of the request is redacted.
 fn netlink_error_message(err: &ErrorMessage) -> String {
-    match err.code {
-        Some(code) => format!(
-            "Netlink error: {}",
-            io::Error::from_raw_os_error(-code.get())
-        ),
-        None => "Netlink error: no error code".to_string(),
-    }
+    format!("Netlink error: {err}")
 }
 
 /// Name the type of `payload` without rendering its content.
@@ -252,14 +250,14 @@ fn payload_type<I>(payload: &NetlinkPayload<I>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroI32;
-
     use futures_util::stream;
     use netlink_packet_core::{
         DoneMessage, Emitable, ErrorMessage, NetlinkHeader,
     };
     use netlink_packet_wireguard::{
-        WireguardAttribute, WireguardPeer, WireguardPeerAttribute,
+        WireguardAttribute, WireguardIfName, WireguardPeer,
+        WireguardPeerAttribute, WireguardPresharedKey, WireguardPrivateKey,
+        WireguardPublicKey,
     };
 
     use super::*;
@@ -271,10 +269,10 @@ mod tests {
     const PRESHARED_KEY: [u8; 32] = [0x5a; 32];
 
     fn inner_message() -> NetlinkMsg {
-        NetlinkMessage::from(GenlMessage::from_payload(WireguardMessage {
-            cmd: WireguardCmd::GetDevice,
-            attributes: Vec::new(),
-        }))
+        NetlinkMessage::from(GenlMessage::from_payload(WireguardMessage::new(
+            WireguardCmd::GetDevice,
+            Vec::new(),
+        )))
     }
 
     fn acknowledgement() -> NetlinkMsg {
@@ -286,7 +284,7 @@ mod tests {
 
     fn error(code: i32) -> NetlinkMsg {
         let mut error_message = ErrorMessage::default();
-        error_message.code = NonZeroI32::new(code);
+        error_message.code = code;
         NetlinkMessage::new(
             NetlinkHeader::default(),
             NetlinkPayload::Error(error_message),
@@ -294,11 +292,9 @@ mod tests {
     }
 
     fn done(code: i32) -> NetlinkMsg {
-        let mut done_message = DoneMessage::default();
-        done_message.code = code;
         NetlinkMessage::new(
             NetlinkHeader::default(),
-            NetlinkPayload::Done(done_message),
+            NetlinkPayload::Done(DoneMessage::new(code)),
         )
     }
 
@@ -320,17 +316,28 @@ mod tests {
     }
 
     fn request_message() -> WireguardMessage {
-        WireguardMessage {
-            cmd: WireguardCmd::SetDevice,
-            attributes: vec![
-                WireguardAttribute::IfName("wg0".to_string()),
-                WireguardAttribute::PrivateKey(PRIVATE_KEY),
-                WireguardAttribute::Peers(vec![WireguardPeer(vec![
-                    WireguardPeerAttribute::PublicKey(PUBLIC_KEY),
-                    WireguardPeerAttribute::PresharedKey(PRESHARED_KEY),
-                ])]),
+        WireguardMessage::new(
+            WireguardCmd::SetDevice,
+            vec![
+                WireguardAttribute::IfName(
+                    WireguardIfName::new("wg0").unwrap(),
+                ),
+                WireguardAttribute::PrivateKey(WireguardPrivateKey::new(
+                    PRIVATE_KEY,
+                )),
+                WireguardAttribute::Peers(vec![WireguardPeer::new(
+                    0,
+                    vec![
+                        WireguardPeerAttribute::PublicKey(
+                            WireguardPublicKey::new(PUBLIC_KEY),
+                        ),
+                        WireguardPeerAttribute::PresharedKey(
+                            WireguardPresharedKey::new(PRESHARED_KEY),
+                        ),
+                    ],
+                )]),
             ],
-        }
+        )
     }
 
     /// Render bytes the way `Debug` renders a `[u8; 32]` or a `Vec<u8>`.
@@ -344,9 +351,17 @@ mod tests {
 
     #[tokio::test]
     async fn acknowledgement_and_done_are_not_errors() {
-        let replies =
-            parse_replies(vec![inner_message(), done(0), acknowledgement()])
-                .await;
+        let empty_done = NetlinkMessage::new(
+            NetlinkHeader::default(),
+            NetlinkPayload::Done(DoneMessage::empty()),
+        );
+        let replies = parse_replies(vec![
+            inner_message(),
+            done(0),
+            empty_done,
+            acknowledgement(),
+        ])
+        .await;
 
         assert_eq!(replies.len(), 1);
         assert!(replies[0].is_ok());
@@ -404,8 +419,8 @@ mod tests {
         request.emit(&mut echoed).unwrap();
 
         let mut error_message = ErrorMessage::default();
-        error_message.code = NonZeroI32::new(-13);
-        error_message.header = echoed;
+        error_message.code = -13;
+        error_message.original_request = echoed;
         let replies = parse_replies_with(
             NetlinkMessage::from(GenlMessage::from_payload(request)),
             vec![NetlinkMessage::new(
@@ -436,18 +451,18 @@ mod tests {
         for attribute in &genl_msg.payload.attributes {
             match attribute {
                 WireguardAttribute::PrivateKey(key) => {
-                    assert_eq!(*key, [0u8; 32]);
+                    assert_eq!(key.as_bytes(), &[0u8; 32]);
                     private_key_redacted = true;
                 }
                 WireguardAttribute::Peers(peers) => {
                     for peer in peers {
-                        for attribute in &peer.0 {
+                        for attribute in &peer.attributes {
                             match attribute {
                                 WireguardPeerAttribute::PublicKey(key) => {
-                                    assert_eq!(*key, PUBLIC_KEY);
+                                    assert_eq!(key.as_bytes(), &PUBLIC_KEY);
                                 }
                                 WireguardPeerAttribute::PresharedKey(key) => {
-                                    assert_eq!(*key, [0u8; 32]);
+                                    assert_eq!(key.as_bytes(), &[0u8; 32]);
                                     preshared_key_redacted = true;
                                 }
                                 _ => (),
